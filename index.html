@@ -1,0 +1,925 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>24시간 시간표</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#4A90D9">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="시간표">
+    <link rel="apple-touch-icon" href="icon-192.png">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --bg: #f0f2f5; --card: #fff; --text: #2d3436; --text-light: #999;
+            --border: #e0e0e0; --danger: #ff6b6b; --primary: #4A90D9;
+            --shadow: 0 2px 16px rgba(0,0,0,0.08);
+            --pri-high: #e74c3c; --pri-med: #f39c12; --pri-low: #3498db;
+        }
+        body {
+            font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif;
+            background: var(--bg); color: var(--text); min-height: 100vh; overflow-x: hidden;
+        }
+        .app { max-width: 1100px; margin: 0 auto; padding: 16px 20px; }
+        header { text-align: center; padding: 10px 0 4px; }
+        header h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.5px; }
+        header p { color: var(--text-light); font-size: 0.82rem; margin-top: 2px; }
+
+        /* ── Notification Bar ── */
+        .notif-bar { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
+        .notif-bar:empty { display: none; }
+        .notif-item {
+            display: flex; align-items: center; gap: 8px; padding: 8px 14px;
+            border-radius: 10px; font-size: 0.82rem; font-weight: 500;
+            cursor: pointer; transition: all 0.15s; animation: notifIn 0.3s ease;
+        }
+        @keyframes notifIn { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:translateY(0); } }
+        .notif-item.overdue { background: #fff0f0; color: #c0392b; border: 1px solid #f5c6cb; }
+        .notif-item.due-today { background: #fff8e1; color: #e67e22; border: 1px solid #ffeaa7; }
+        .notif-item.due-tomorrow { background: #e8f4fd; color: #2980b9; border: 1px solid #bee5eb; }
+        .notif-item .notif-icon { font-size: 1rem; }
+        .notif-item .notif-text { flex: 1; }
+        .notif-item .notif-close {
+            border: none; background: none; cursor: pointer; opacity: 0.4; font-size: 1rem;
+            padding: 0 4px; transition: opacity 0.15s;
+        }
+        .notif-item .notif-close:hover { opacity: 1; }
+
+        main {
+            display: flex; gap: 20px; align-items: flex-start;
+            justify-content: center; flex-wrap: wrap; margin-top: 6px;
+        }
+        .clock-wrap { position: relative; width: 100%; max-width: 460px; flex-shrink: 0; }
+        #clock { width: 100%; display: block; user-select: none; -webkit-user-select: none; touch-action: none; }
+        .hint { text-align: center; color: var(--text-light); font-size: 0.8rem; margin-top: 6px; transition: opacity 0.3s; }
+        .hint.hidden { opacity: 0; pointer-events: none; }
+
+        /* ── Panel ── */
+        .panel {
+            flex: 1; min-width: 300px; max-width: 420px;
+            background: var(--card); border-radius: 14px;
+            box-shadow: var(--shadow); overflow: hidden;
+            display: flex; flex-direction: column; max-height: 92vh;
+        }
+
+        /* ── Calendar ── */
+        .calendar { padding: 12px 14px 8px; border-bottom: 1px solid var(--border); }
+        .cal-header { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+        .cal-title { font-weight: 700; font-size: 0.92rem; flex: 1; text-align: center; }
+        .cal-nav, .cal-today {
+            border: none; background: none; cursor: pointer; font-size: 0.85rem;
+            padding: 3px 7px; border-radius: 6px; color: var(--text); transition: background 0.15s;
+        }
+        .cal-nav:hover, .cal-today:hover { background: #eee; }
+        .cal-today { font-size: 0.75rem; color: var(--primary); font-weight: 600; margin-left: auto; }
+        .cal-weekdays {
+            display: grid; grid-template-columns: repeat(7, 1fr);
+            text-align: center; font-size: 0.7rem; color: var(--text-light); margin-bottom: 2px; font-weight: 600;
+        }
+        .cal-weekdays span:first-child { color: var(--danger); }
+        .cal-weekdays span:last-child { color: var(--primary); }
+        .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; }
+        .cal-day {
+            text-align: center; padding: 4px 0 2px; font-size: 0.78rem; border-radius: 7px;
+            cursor: pointer; transition: all 0.12s; position: relative; line-height: 1.4;
+        }
+        .cal-day:hover { background: #f0f0f0; }
+        .cal-day.other { color: #ccc; }
+        .cal-day.sun { color: var(--danger); }
+        .cal-day.sat { color: var(--primary); }
+        .cal-day.other.sun { color: #f5baba; }
+        .cal-day.other.sat { color: #a8cff5; }
+        .cal-day.today { font-weight: 800; }
+        .cal-day.today::before {
+            content: ''; position: absolute; inset: 1px; border-radius: 7px;
+            border: 2px solid var(--primary); pointer-events: none;
+        }
+        .cal-day.selected { background: var(--primary); color: #fff !important; font-weight: 700; }
+        .cal-day.selected.today::before { border-color: #fff; }
+        .cal-dots { display: flex; gap: 2px; justify-content: center; height: 5px; }
+        .cal-dots .d-s { width: 4px; height: 4px; border-radius: 50%; background: var(--primary); }
+        .cal-dots .d-t { width: 4px; height: 4px; border-radius: 50%; background: #f39c12; }
+        .cal-day.selected .d-s, .cal-day.selected .d-t { background: #fff; }
+
+        /* ── Scrollable content ── */
+        .panel-scroll { flex: 1; overflow-y: auto; }
+        .panel-scroll::-webkit-scrollbar { width: 4px; }
+        .panel-scroll::-webkit-scrollbar-thumb { background: #ccc; border-radius: 2px; }
+
+        /* ── Section Header ── */
+        .sec-header {
+            padding: 10px 16px 8px; font-weight: 700; font-size: 0.88rem;
+            border-bottom: 1px solid var(--border);
+            display: flex; justify-content: space-between; align-items: center;
+            position: sticky; top: 0; background: var(--card); z-index: 2;
+        }
+        .sec-header .sec-right { display: flex; align-items: center; gap: 8px; }
+        .sec-header .sec-count { font-weight: 400; color: var(--text-light); font-size: 0.75rem; }
+        .sec-header .add-btn {
+            border: none; background: var(--primary); color: #fff; font-size: 0.72rem;
+            padding: 3px 10px; border-radius: 6px; cursor: pointer; font-weight: 600;
+            transition: background 0.15s;
+        }
+        .sec-header .add-btn:hover { background: #3a7bc8; }
+
+        .empty-msg { padding: 20px 16px; text-align: center; color: var(--text-light); font-size: 0.8rem; }
+
+        /* ── Schedule Items ── */
+        .sched-item {
+            display: flex; align-items: center; padding: 8px 16px; gap: 10px;
+            border-bottom: 1px solid #f5f5f5; transition: background 0.12s; cursor: pointer;
+        }
+        .sched-item:hover { background: #fafafa; }
+        .sched-item.selected { background: #f0f4ff; }
+        .sched-dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+        .sched-info { flex: 1; min-width: 0; }
+        .sched-name { font-weight: 600; font-size: 0.82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .sched-time { font-size: 0.72rem; color: var(--text-light); margin-top: 1px; }
+        .item-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.12s; }
+        .sched-item:hover .item-actions, .todo-item:hover .item-actions { opacity: 1; }
+        .item-actions button {
+            border: none; background: none; cursor: pointer; padding: 2px 5px;
+            border-radius: 4px; font-size: 0.7rem; color: var(--text-light); transition: all 0.12s;
+        }
+        .item-actions button:hover { background: #eee; color: var(--text); }
+        .item-actions .del-btn:hover { background: #ffe0e0; color: var(--danger); }
+
+        /* ── Todo Items ── */
+        .todo-item {
+            display: flex; align-items: flex-start; padding: 9px 16px; gap: 10px;
+            border-bottom: 1px solid #f5f5f5; transition: all 0.35s ease;
+        }
+        .todo-item:hover { background: #fafafa; }
+        .todo-check {
+            width: 20px; height: 20px; border: 2px solid #d0d0d0; border-radius: 6px;
+            cursor: pointer; flex-shrink: 0; margin-top: 1px;
+            display: flex; align-items: center; justify-content: center;
+            transition: all 0.2s; position: relative;
+        }
+        .todo-check:hover { border-color: var(--primary); }
+        .todo-check svg { opacity: 0; transition: opacity 0.2s; }
+        .todo-check.checked { background: var(--primary); border-color: var(--primary); }
+        .todo-check.checked svg { opacity: 1; }
+        .todo-content { flex: 1; min-width: 0; }
+        .todo-text { font-size: 0.82rem; font-weight: 500; line-height: 1.3; }
+        .todo-meta { display: flex; align-items: center; gap: 6px; margin-top: 3px; flex-wrap: wrap; }
+        .pri-badge {
+            font-size: 0.65rem; font-weight: 700; padding: 1px 6px;
+            border-radius: 4px; letter-spacing: 0.3px;
+        }
+        .pri-badge.high { background: #fde8e8; color: var(--pri-high); }
+        .pri-badge.medium { background: #fef3e2; color: var(--pri-med); }
+        .pri-badge.low { background: #e8f0fe; color: var(--pri-low); }
+        .due-badge { font-size: 0.68rem; color: var(--text-light); }
+        .due-badge.overdue { color: var(--pri-high); font-weight: 600; }
+        .due-badge.due-today { color: var(--pri-med); font-weight: 600; }
+        .due-badge.due-tomorrow { color: var(--pri-low); font-weight: 600; }
+
+        /* Todo completing animation */
+        .todo-item.completing {
+            opacity: 0; transform: translateX(30px); max-height: 0;
+            padding-top: 0; padding-bottom: 0; overflow: hidden;
+            border-bottom-color: transparent;
+        }
+        .todo-item.completing .todo-text { text-decoration: line-through; color: #ccc; }
+
+        /* ── Schedule Modal ── */
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.35);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 1000; opacity: 0; pointer-events: none; transition: opacity 0.2s;
+        }
+        .modal-overlay.open { opacity: 1; pointer-events: all; }
+        .modal {
+            background: var(--card); border-radius: 16px; padding: 22px 24px;
+            width: 370px; max-width: 92vw;
+            box-shadow: 0 12px 40px rgba(0,0,0,0.15);
+            transform: translateY(10px); transition: transform 0.2s;
+        }
+        .modal-overlay.open .modal { transform: translateY(0); }
+        .modal h3 { font-size: 1rem; margin-bottom: 12px; }
+        .modal input[type="text"] {
+            width: 100%; padding: 9px 12px; border: 2px solid var(--border);
+            border-radius: 8px; font-size: 0.9rem; outline: none;
+            transition: border-color 0.2s; font-family: inherit;
+        }
+        .modal input[type="text"]:focus { border-color: #74b9ff; }
+
+        .time-edit {
+            display: flex; align-items: center; gap: 8px;
+            flex-wrap: wrap; margin: 12px 0 4px; padding: 9px 10px;
+            background: #f8f9fa; border-radius: 10px;
+        }
+        .time-field { display: flex; align-items: center; gap: 3px; }
+        .time-field label { font-size: 0.75rem; color: var(--text-light); min-width: 24px; font-weight: 600; }
+        .time-field select {
+            padding: 4px 2px; border: 1px solid var(--border); border-radius: 6px;
+            font-size: 0.85rem; font-family: inherit; outline: none;
+            width: 48px; text-align: center; cursor: pointer; background: #fff;
+        }
+        .time-field select:focus { border-color: var(--primary); }
+        .time-field .colon { font-weight: 700; color: #888; }
+        .time-arrow { color: var(--text-light); font-size: 0.95rem; margin: 0 2px; }
+        .time-duration { width: 100%; font-size: 0.75rem; color: var(--primary); font-weight: 600; margin-top: 3px; }
+        .overlap-error {
+            color: var(--danger); font-size: 0.75rem; padding: 5px 10px;
+            background: #fff5f5; border-radius: 6px; margin: 5px 0;
+        }
+        .overlap-error.hidden { display: none; }
+        .color-label { font-size: 0.75rem; color: var(--text-light); margin: 10px 0 5px; }
+        .color-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+        .color-swatch {
+            width: 24px; height: 24px; border-radius: 50%; cursor: pointer;
+            border: 3px solid transparent; transition: all 0.12s;
+        }
+        .color-swatch:hover { transform: scale(1.15); }
+        .color-swatch.active { border-color: var(--text); transform: scale(1.15); }
+        .modal-btns { display: flex; gap: 8px; margin-top: 14px; justify-content: flex-end; }
+        .modal-btns button {
+            padding: 7px 16px; border: none; border-radius: 8px; font-size: 0.85rem;
+            cursor: pointer; font-family: inherit; font-weight: 600; transition: all 0.12s;
+        }
+        .btn-cancel { background: #eee; color: var(--text); }
+        .btn-cancel:hover { background: #ddd; }
+        .btn-save { background: var(--primary); color: #fff; }
+        .btn-save:hover { background: #3a7bc8; }
+        .btn-save:disabled { opacity: 0.5; cursor: not-allowed; }
+
+        /* ── Todo Modal extras ── */
+        .todo-options { margin: 12px 0; display: flex; flex-direction: column; gap: 10px; }
+        .opt-row { display: flex; align-items: center; gap: 10px; }
+        .opt-row label { font-size: 0.78rem; color: var(--text-light); font-weight: 600; min-width: 50px; }
+        .opt-row input[type="date"] {
+            flex: 1; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px;
+            font-size: 0.85rem; font-family: inherit; outline: none; cursor: pointer;
+        }
+        .opt-row input[type="date"]:focus { border-color: var(--primary); }
+        .clear-date {
+            border: none; background: #eee; color: var(--text-light); width: 24px; height: 24px;
+            border-radius: 50%; cursor: pointer; font-size: 0.8rem; display: flex;
+            align-items: center; justify-content: center; transition: all 0.15s;
+        }
+        .clear-date:hover { background: #ddd; color: var(--text); }
+        .pri-selector { display: flex; gap: 6px; }
+        .pri-btn {
+            border: 2px solid transparent; padding: 4px 12px; border-radius: 8px;
+            font-size: 0.78rem; font-weight: 600; cursor: pointer; transition: all 0.15s;
+        }
+        .pri-btn.high { background: #fde8e8; color: var(--pri-high); }
+        .pri-btn.high.active { border-color: var(--pri-high); }
+        .pri-btn.medium { background: #fef3e2; color: var(--pri-med); }
+        .pri-btn.medium.active { border-color: var(--pri-med); }
+        .pri-btn.low { background: #e8f0fe; color: var(--pri-low); }
+        .pri-btn.low.active { border-color: var(--pri-low); }
+
+        /* Tooltip */
+        .tooltip {
+            position: fixed; background: rgba(30,30,30,0.88); color: #fff;
+            padding: 5px 11px; border-radius: 7px; font-size: 0.75rem;
+            pointer-events: none; z-index: 500; white-space: nowrap;
+            opacity: 0; transition: opacity 0.12s;
+        }
+        .tooltip.show { opacity: 1; }
+
+        @media (max-width: 800px) {
+            main { flex-direction: column; align-items: center; }
+            .panel { max-width: 480px; width: 100%; max-height: none; }
+            .clock-wrap { max-width: 400px; }
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <header>
+        <h1>24시간 시간표</h1>
+        <p>일정과 할 일을 한눈에 관리하세요</p>
+    </header>
+    <div class="notif-bar" id="notifBar"></div>
+    <main>
+        <div class="clock-wrap">
+            <svg id="clock" viewBox="0 0 500 500"></svg>
+            <div class="hint" id="hint">원 위에서 드래그하여 일정을 추가하세요</div>
+        </div>
+        <div class="panel">
+            <div class="calendar">
+                <div class="cal-header">
+                    <button class="cal-nav" id="prevMonth">◀</button>
+                    <span class="cal-title" id="calTitle"></span>
+                    <button class="cal-nav" id="nextMonth">▶</button>
+                    <button class="cal-today" id="todayBtn">오늘</button>
+                </div>
+                <div class="cal-weekdays">
+                    <span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span>
+                </div>
+                <div class="cal-grid" id="calGrid"></div>
+            </div>
+            <div class="panel-scroll">
+                <!-- Schedule section -->
+                <div class="sec-header" id="schedHeader">
+                    <span id="dateTitle"></span>
+                    <div class="sec-right"><span class="sec-count" id="schedCount"></span></div>
+                </div>
+                <div id="schedList"></div>
+
+                <!-- Todo section -->
+                <div class="sec-header">
+                    <span>할 일</span>
+                    <div class="sec-right">
+                        <span class="sec-count" id="todoCount"></span>
+                        <button class="add-btn" id="addTodoBtn">+ 추가</button>
+                    </div>
+                </div>
+                <div id="todoList"></div>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Schedule Modal -->
+<div class="modal-overlay" id="schedOverlay">
+    <div class="modal">
+        <h3 id="schedModalTitle">일정 추가</h3>
+        <input type="text" id="schedNameInput" placeholder="일정 이름을 입력하세요" maxlength="30" autocomplete="off">
+        <div class="time-edit">
+            <div class="time-field">
+                <label>시작</label><select id="startH"></select><span class="colon">:</span><select id="startM"></select>
+            </div>
+            <span class="time-arrow">→</span>
+            <div class="time-field">
+                <label>종료</label><select id="endH"></select><span class="colon">:</span><select id="endM"></select>
+            </div>
+            <div class="time-duration" id="durationDisplay"></div>
+        </div>
+        <div class="overlap-error hidden" id="overlapError">다른 일정과 시간이 겹칩니다</div>
+        <div class="color-label">색상 선택</div>
+        <div class="color-grid" id="colorGrid"></div>
+        <div class="modal-btns">
+            <button class="btn-cancel" id="schedCancel">취소</button>
+            <button class="btn-save" id="schedSave">저장</button>
+        </div>
+    </div>
+</div>
+
+<!-- Todo Modal -->
+<div class="modal-overlay" id="todoOverlay">
+    <div class="modal">
+        <h3 id="todoModalTitle">할 일 추가</h3>
+        <input type="text" id="todoTextInput" placeholder="할 일을 입력하세요" maxlength="60" autocomplete="off">
+        <div class="todo-options">
+            <div class="opt-row">
+                <label>마감일</label>
+                <input type="date" id="todoDueDate">
+                <button class="clear-date" id="clearDueDate" title="마감일 삭제">✕</button>
+            </div>
+            <div class="opt-row">
+                <label>우선순위</label>
+                <div class="pri-selector" id="priSelector">
+                    <button class="pri-btn high active" data-pri="high">높음</button>
+                    <button class="pri-btn medium" data-pri="medium">보통</button>
+                    <button class="pri-btn low" data-pri="low">낮음</button>
+                </div>
+            </div>
+        </div>
+        <div class="modal-btns">
+            <button class="btn-cancel" id="todoCancel">취소</button>
+            <button class="btn-save" id="todoSave">저장</button>
+        </div>
+    </div>
+</div>
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════
+//  Constants
+// ═══════════════════════════════════════════════════════
+const SLOTS = 144, SLOT_DEG = 360 / SLOTS;
+const CX = 250, CY = 250, OUTER_R = 190, INNER_R = 128, MID_R = (OUTER_R + INNER_R) / 2;
+const NS = 'http://www.w3.org/2000/svg';
+const COLORS = [
+    '#FF6B6B','#4ECDC4','#45B7D1','#96CEB4','#FECA57','#DDA0DD','#74B9FF','#A29BFE',
+    '#FD79A8','#00B894','#F0932B','#6C5CE7','#E17055','#00CEC9','#55EFC4','#BDC3C7',
+];
+const DAYS_KO = ['일','월','화','수','목','금','토'];
+const PRI_LABEL = { high:'높음', medium:'보통', low:'낮음' };
+
+// ═══════════════════════════════════════════════════════
+//  State
+// ═══════════════════════════════════════════════════════
+let allData = {};       // date -> schedule[]
+let allTodos = {};      // date -> todo[]
+let currentDate = '';
+let schedules = [];     // ref to allData[currentDate]
+let todos = [];         // ref to allTodos[currentDate]
+let nextId = 1, nextTodoId = 1, colorIdx = 0;
+let viewYear, viewMonth;
+let drag = null, selectedId = null, schedModalData = null, modalColor = COLORS[0];
+let todoModalData = null, todoPriority = 'high';
+const dismissedNotifs = new Set();
+
+// ═══════════════════════════════════════════════════════
+//  DOM
+// ═══════════════════════════════════════════════════════
+const svg = document.getElementById('clock');
+const schedListEl = document.getElementById('schedList');
+const todoListEl = document.getElementById('todoList');
+const schedCountEl = document.getElementById('schedCount');
+const todoCountEl = document.getElementById('todoCount');
+const hintEl = document.getElementById('hint');
+const dateTitleEl = document.getElementById('dateTitle');
+const tooltipEl = document.getElementById('tooltip');
+const calTitle = document.getElementById('calTitle');
+const calGrid = document.getElementById('calGrid');
+const notifBar = document.getElementById('notifBar');
+// sched modal
+const schedOverlay = document.getElementById('schedOverlay');
+const schedNameInput = document.getElementById('schedNameInput');
+const schedModalTitle = document.getElementById('schedModalTitle');
+const colorGridEl = document.getElementById('colorGrid');
+const durationEl = document.getElementById('durationDisplay');
+const overlapEl = document.getElementById('overlapError');
+const schedSaveBtn = document.getElementById('schedSave');
+const selSH = document.getElementById('startH'), selSM = document.getElementById('startM');
+const selEH = document.getElementById('endH'), selEM = document.getElementById('endM');
+// todo modal
+const todoOverlay = document.getElementById('todoOverlay');
+const todoTextInput = document.getElementById('todoTextInput');
+const todoModalTitleEl = document.getElementById('todoModalTitle');
+const todoDueDateInput = document.getElementById('todoDueDate');
+const priSelector = document.getElementById('priSelector');
+const todoSaveBtn = document.getElementById('todoSave');
+
+// ═══════════════════════════════════════════════════════
+//  Utility
+// ═══════════════════════════════════════════════════════
+const toRad = d => (d-90)*Math.PI/180;
+const pX = (a,r) => CX+r*Math.cos(toRad(a));
+const pY = (a,r) => CY+r*Math.sin(toRad(a));
+const slotAngle = s => (s/SLOTS)*360;
+const angleSlot = a => Math.round((((a%360)+360)%360)/SLOT_DEG)%SLOTS;
+const spanOf = s => (s.endSlot-s.startSlot+SLOTS)%SLOTS;
+
+function dateStr(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+function parseDate(s) { const p=s.split('-'); return new Date(+p[0],+p[1]-1,+p[2]); }
+function slotTime(s) { return String(Math.floor(s/6)).padStart(2,'0')+':'+String((s%6)*10).padStart(2,'0'); }
+function formatDuration(sl) { const h=Math.floor(sl/6),m=(sl%6)*10; if(h>0&&m>0)return`${h}시간 ${m}분`; return h>0?`${h}시간`:`${m}분`; }
+function contrastColor(hex) { const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16); return(r*299+g*587+b*114)/1000>150?'#333':'#fff'; }
+function esc(s) { const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+function arcPath(oR,iR,sd,sp) { if(sp<=0.1)return''; const ed=sd+sp,lg=sp>180?1:0; return`M${pX(sd,oR)},${pY(sd,oR)} A${oR},${oR},0,${lg},1,${pX(ed,oR)},${pY(ed,oR)} L${pX(ed,iR)},${pY(ed,iR)} A${iR},${iR},0,${lg},0,${pX(sd,iR)},${pY(sd,iR)} Z`; }
+function svgEl(tag,attrs) { const e=document.createElementNS(NS,tag); for(const[k,v]of Object.entries(attrs||{}))e.setAttribute(k,v); return e; }
+function inSchedule(slot,s) { return((slot-s.startSlot+SLOTS)%SLOTS)<spanOf(s); }
+function scheduleAt(slot) { return schedules.find(s=>inSchedule(slot,s))||null; }
+function slotOccExcept(slot,exId) { return schedules.some(s=>s.id!==exId&&inSchedule(slot,s)); }
+function maxFwdSpan(st) { for(let i=1;i<SLOTS;i++){ if(scheduleAt((st+i)%SLOTS))return i; } return SLOTS; }
+function checkOverlap(ss,es,exId) { const sp=(es-ss+SLOTS)%SLOTS; if(!sp)return true; for(let i=0;i<sp;i++){if(slotOccExcept((ss+i)%SLOTS,exId))return true;} return false; }
+
+function dueDateInfo(dueDate) {
+    if (!dueDate) return null;
+    const today = dateStr(new Date());
+    const tmrw = dateStr(new Date(Date.now()+864e5));
+    if (dueDate < today) return { text:'기한 초과', cls:'overdue' };
+    if (dueDate === today) return { text:'오늘 마감', cls:'due-today' };
+    if (dueDate === tmrw) return { text:'내일 마감', cls:'due-tomorrow' };
+    const diff = Math.ceil((parseDate(dueDate)-parseDate(today))/864e5);
+    if (diff <= 7) return { text:`${diff}일 남음`, cls:'due-soon' };
+    const d = parseDate(dueDate);
+    return { text:`${d.getMonth()+1}/${d.getDate()}까지`, cls:'' };
+}
+
+// ═══════════════════════════════════════════════════════
+//  Calendar
+// ═══════════════════════════════════════════════════════
+function renderCalendar() {
+    calTitle.textContent = `${viewYear}년 ${viewMonth+1}월`;
+    calGrid.innerHTML = '';
+    const firstDow = new Date(viewYear,viewMonth,1).getDay();
+    const dim = new Date(viewYear,viewMonth+1,0).getDate();
+    const prevDim = new Date(viewYear,viewMonth,0).getDate();
+    const todayStr = dateStr(new Date());
+
+    for (let i=firstDow-1; i>=0; i--) {
+        const d=prevDim-i;
+        const pm=viewMonth===0?11:viewMonth-1, py=viewMonth===0?viewYear-1:viewYear;
+        calGrid.appendChild(makeCalDay(d,`${py}-${String(pm+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,true,todayStr));
+    }
+    for (let d=1; d<=dim; d++) {
+        calGrid.appendChild(makeCalDay(d,`${viewYear}-${String(viewMonth+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,false,todayStr));
+    }
+    const total=firstDow+dim, rem=total%7===0?0:7-(total%7);
+    for (let d=1; d<=rem; d++) {
+        const nm=viewMonth===11?0:viewMonth+1, ny=viewMonth===11?viewYear+1:viewYear;
+        calGrid.appendChild(makeCalDay(d,`${ny}-${String(nm+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`,true,todayStr));
+    }
+}
+
+function makeCalDay(day,ds,isOther,todayStr) {
+    const dow = parseDate(ds).getDay();
+    const cell = document.createElement('div');
+    cell.className = 'cal-day';
+    if (isOther) cell.classList.add('other');
+    if (ds===todayStr) cell.classList.add('today');
+    if (ds===currentDate) cell.classList.add('selected');
+    if (dow===0) cell.classList.add('sun');
+    if (dow===6) cell.classList.add('sat');
+    cell.textContent = day;
+
+    const hasSched = allData[ds]?.length > 0;
+    const hasTodo = allTodos[ds]?.some(t => !t.done);
+    if (hasSched || hasTodo) {
+        const dots = document.createElement('div');
+        dots.className = 'cal-dots';
+        if (hasSched) { const d=document.createElement('span'); d.className='d-s'; dots.appendChild(d); }
+        if (hasTodo) { const d=document.createElement('span'); d.className='d-t'; dots.appendChild(d); }
+        cell.appendChild(dots);
+    }
+    cell.addEventListener('click', () => switchDate(ds));
+    return cell;
+}
+
+function switchDate(ds) {
+    currentDate = ds;
+    if (!allData[currentDate]) allData[currentDate] = [];
+    if (!allTodos[currentDate]) allTodos[currentDate] = [];
+    schedules = allData[currentDate];
+    todos = allTodos[currentDate];
+    selectedId = null;
+    const pd = parseDate(ds);
+    if (pd.getFullYear()!==viewYear||pd.getMonth()!==viewMonth) { viewYear=pd.getFullYear(); viewMonth=pd.getMonth(); }
+    renderCalendar(); render();
+}
+
+document.getElementById('prevMonth').addEventListener('click', () => { viewMonth--; if(viewMonth<0){viewMonth=11;viewYear--;} renderCalendar(); });
+document.getElementById('nextMonth').addEventListener('click', () => { viewMonth++; if(viewMonth>11){viewMonth=0;viewYear++;} renderCalendar(); });
+document.getElementById('todayBtn').addEventListener('click', () => { const t=new Date(); viewYear=t.getFullYear(); viewMonth=t.getMonth(); switchDate(dateStr(t)); });
+
+// ═══════════════════════════════════════════════════════
+//  SVG Clock
+// ═══════════════════════════════════════════════════════
+let gArcs, gTexts, gPreview, gTimeLine;
+function initSVG() {
+    svg.innerHTML = '';
+    const defs=svgEl('defs'); const f=svgEl('filter',{id:'rs',x:'-10%',y:'-10%',width:'120%',height:'120%'});
+    f.appendChild(svgEl('feDropShadow',{dx:'0',dy:'2',stdDeviation:'4','flood-opacity':'0.08'}));
+    defs.appendChild(f); svg.appendChild(defs);
+    svg.appendChild(svgEl('circle',{cx:CX,cy:CY,r:MID_R,fill:'none',stroke:'#e8eaed','stroke-width':OUTER_R-INNER_R,filter:'url(#rs)'}));
+    svg.appendChild(svgEl('circle',{cx:CX,cy:CY,r:INNER_R-8,fill:'#fff',stroke:'#f0f0f0','stroke-width':'1'}));
+    svg.appendChild(svgEl('text',{x:CX,y:CY-10,'text-anchor':'middle','dominant-baseline':'central','font-size':'26','font-weight':'700',fill:'#333',id:'cL1'}));
+    svg.appendChild(svgEl('text',{x:CX,y:CY+14,'text-anchor':'middle','dominant-baseline':'central','font-size':'11',fill:'#999',id:'cL2'}));
+    gArcs=svgEl('g'); svg.appendChild(gArcs);
+    gTexts=svgEl('g'); svg.appendChild(gTexts);
+    const gFace=svgEl('g');
+    for(let h=0;h<24;h++){
+        const a=h*15,maj=h%6===0;
+        gFace.appendChild(svgEl('line',{x1:pX(a,OUTER_R-(maj?10:5)),y1:pY(a,OUTER_R-(maj?10:5)),x2:pX(a,OUTER_R+2),y2:pY(a,OUTER_R+2),stroke:maj?'#888':'#bbb','stroke-width':maj?1.8:1,'stroke-linecap':'round'}));
+        const t=svgEl('text',{x:pX(a,OUTER_R+16),y:pY(a,OUTER_R+16),'text-anchor':'middle','dominant-baseline':'central','font-size':maj?'13':'10','font-weight':maj?'700':'400',fill:maj?'#555':'#aaa'});
+        t.textContent=h; gFace.appendChild(t);
+    }
+    svg.appendChild(gFace);
+    gPreview=svgEl('path',{fill:'rgba(74,144,217,0.3)',stroke:'rgba(74,144,217,0.6)','stroke-width':'1'}); svg.appendChild(gPreview);
+    gTimeLine=svgEl('line',{stroke:'#ff4444','stroke-width':'2.5','stroke-linecap':'round',opacity:'0'}); svg.appendChild(gTimeLine);
+}
+
+// ═══════════════════════════════════════════════════════
+//  Render
+// ═══════════════════════════════════════════════════════
+function render() {
+    gArcs.innerHTML=''; gTexts.innerHTML='';
+    schedules.forEach(s => {
+        const sd=slotAngle(s.startSlot), sp=spanOf(s)*SLOT_DEG;
+        const p=svgEl('path',{d:arcPath(OUTER_R,INNER_R,sd,sp),fill:s.color,stroke:s.id===selectedId?'#333':'rgba(255,255,255,0.5)','stroke-width':s.id===selectedId?'2.5':'1',cursor:'pointer'});
+        p.addEventListener('mouseenter',e=>showTip(e,s)); p.addEventListener('mousemove',e=>moveTip(e));
+        p.addEventListener('mouseleave',hideTip); p.addEventListener('mousedown',e=>{e.stopPropagation();selectSchedule(s.id);});
+        gArcs.appendChild(p);
+        if(sp>=12){const mid=sd+sp/2,mc=Math.max(2,Math.floor(sp/4));let nm=s.name;if(nm.length>mc)nm=nm.slice(0,mc-1)+'…';
+            const t=svgEl('text',{x:pX(mid,MID_R),y:pY(mid,MID_R),'text-anchor':'middle','dominant-baseline':'central','font-size':sp>40?'12':'10','font-weight':'600',fill:contrastColor(s.color),'pointer-events':'none'});
+            t.textContent=nm; gTexts.appendChild(t);}
+    });
+    if(drag){const sp=(drag.curSlot-drag.startSlot+SLOTS)%SLOTS;gPreview.setAttribute('d',sp>0?arcPath(OUTER_R,INNER_R,slotAngle(drag.startSlot),sp*SLOT_DEG):'');}else{gPreview.setAttribute('d','');}
+    renderSchedList(); renderTodoList(); updateCenter(); updateTimeLine();
+}
+
+function renderSchedList() {
+    const sorted=[...schedules].sort((a,b)=>a.startSlot-b.startSlot);
+    const d=parseDate(currentDate);
+    dateTitleEl.textContent=`${d.getMonth()+1}월 ${d.getDate()}일 ${DAYS_KO[d.getDay()]}요일`;
+    schedCountEl.textContent=schedules.length>0?`일정 ${schedules.length}개`:'';
+    hintEl.classList.toggle('hidden',schedules.length>0||todos.some(t=>!t.done));
+    if(!sorted.length){schedListEl.innerHTML='<div class="empty-msg">등록된 일정이 없습니다</div>';return;}
+    schedListEl.innerHTML='';
+    sorted.forEach(s=>{
+        const it=document.createElement('div'); it.className='sched-item'+(s.id===selectedId?' selected':'');
+        it.innerHTML=`<div class="sched-dot" style="background:${s.color}"></div><div class="sched-info"><div class="sched-name">${esc(s.name)}</div><div class="sched-time">${slotTime(s.startSlot)} - ${slotTime(s.endSlot)} (${formatDuration(spanOf(s))})</div></div><div class="item-actions"><button class="edit-btn">수정</button><button class="del-btn">삭제</button></div>`;
+        it.addEventListener('click',()=>selectSchedule(s.id));
+        it.querySelector('.edit-btn').addEventListener('click',e=>{e.stopPropagation();editSchedule(s.id);});
+        it.querySelector('.del-btn').addEventListener('click',e=>{e.stopPropagation();deleteSchedule(s.id);});
+        schedListEl.appendChild(it);
+    });
+}
+
+function renderTodoList() {
+    const incomplete = todos.filter(t=>!t.done).sort((a,b)=>{
+        const po={high:0,medium:1,low:2}; const pd=po[a.priority]-po[b.priority];
+        if(pd!==0) return pd;
+        if(a.dueDate&&b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+        if(a.dueDate) return -1; if(b.dueDate) return 1; return 0;
+    });
+    const activeCount = incomplete.length;
+    todoCountEl.textContent = activeCount > 0 ? `${activeCount}개` : '';
+    if(!activeCount){todoListEl.innerHTML='<div class="empty-msg">할 일이 없습니다</div>';return;}
+    todoListEl.innerHTML='';
+    incomplete.forEach(t => {
+        const item = document.createElement('div');
+        item.className = 'todo-item'; item.dataset.id = t.id;
+        const di = dueDateInfo(t.dueDate);
+        item.innerHTML = `
+            <div class="todo-check" data-id="${t.id}">
+                <svg width="12" height="12" viewBox="0 0 12 12"><polyline points="2,6 5,9 10,3" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="todo-content">
+                <div class="todo-text">${esc(t.text)}</div>
+                <div class="todo-meta">
+                    <span class="pri-badge ${t.priority}">${PRI_LABEL[t.priority]}</span>
+                    ${di ? `<span class="due-badge ${di.cls}">${di.text}</span>` : ''}
+                </div>
+            </div>
+            <div class="item-actions">
+                <button class="edit-btn" data-id="${t.id}">수정</button>
+                <button class="del-btn" data-id="${t.id}">삭제</button>
+            </div>`;
+        item.querySelector('.todo-check').addEventListener('click', e => { e.stopPropagation(); completeTodo(t.id); });
+        item.querySelector('.edit-btn').addEventListener('click', e => { e.stopPropagation(); editTodo(t.id); });
+        item.querySelector('.del-btn').addEventListener('click', e => { e.stopPropagation(); deleteTodo(t.id); });
+        todoListEl.appendChild(item);
+    });
+}
+
+function updateCenter() {
+    const c1=document.getElementById('cL1'),c2=document.getElementById('cL2');
+    const todayStr=dateStr(new Date());
+    if(currentDate===todayStr){const now=new Date();c1.textContent=now.toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit',hour12:false});c2.textContent=`오늘 · ${DAYS_KO[now.getDay()]}요일`;}
+    else{const d=parseDate(currentDate);c1.textContent=`${d.getMonth()+1}/${d.getDate()}`;c2.textContent=`${d.getFullYear()}년 ${DAYS_KO[d.getDay()]}요일`;}
+}
+function updateTimeLine() {
+    const todayStr=dateStr(new Date());
+    if(currentDate!==todayStr){gTimeLine.setAttribute('opacity','0');return;}
+    gTimeLine.setAttribute('opacity','0.9'); const now=new Date();
+    const slot=now.getHours()*6+Math.floor(now.getMinutes()/10), frac=(now.getMinutes()%10)/10;
+    const a=slotAngle(slot)+frac*SLOT_DEG;
+    gTimeLine.setAttribute('x1',pX(a,INNER_R-2)); gTimeLine.setAttribute('y1',pY(a,INNER_R-2));
+    gTimeLine.setAttribute('x2',pX(a,OUTER_R+4)); gTimeLine.setAttribute('y2',pY(a,OUTER_R+4));
+}
+
+// ═══════════════════════════════════════════════════════
+//  Clock Events
+// ═══════════════════════════════════════════════════════
+function screenToSVG(cx,cy){const r=svg.getBoundingClientRect();return{x:(cx-r.left)*500/r.width,y:(cy-r.top)*500/r.height};}
+function getAngle(sx,sy){let a=Math.atan2(sx-CX,-(sy-CY))*180/Math.PI;return a<0?a+360:a;}
+function getDist(sx,sy){return Math.sqrt((sx-CX)**2+(sy-CY)**2);}
+function handleDown(cx,cy){const pt=screenToSVG(cx,cy),dist=getDist(pt.x,pt.y);if(dist<INNER_R-5||dist>OUTER_R+10)return;const slot=angleSlot(getAngle(pt.x,pt.y));const ex=scheduleAt(slot);if(ex){selectSchedule(ex.id);return;}const ms=maxFwdSpan(slot);if(ms<1)return;drag={startSlot:slot,curSlot:slot,maxSpan:ms};selectedId=null;render();}
+function handleMove(cx,cy){if(!drag)return;const pt=screenToSVG(cx,cy),slot=angleSlot(getAngle(pt.x,pt.y));let sp=(slot-drag.startSlot+SLOTS)%SLOTS;if(sp>SLOTS*0.75)sp=0;sp=Math.min(sp,drag.maxSpan);drag.curSlot=(drag.startSlot+sp)%SLOTS;render();}
+function handleUp(){if(!drag)return;const sp=(drag.curSlot-drag.startSlot+SLOTS)%SLOTS;if(sp>=1)openSchedModal(drag.startSlot,drag.curSlot,null);drag=null;render();}
+svg.addEventListener('mousedown',e=>{e.preventDefault();handleDown(e.clientX,e.clientY);});
+window.addEventListener('mousemove',e=>handleMove(e.clientX,e.clientY));
+window.addEventListener('mouseup',handleUp);
+svg.addEventListener('touchstart',e=>{e.preventDefault();handleDown(e.touches[0].clientX,e.touches[0].clientY);},{passive:false});
+window.addEventListener('touchmove',e=>{if(drag){e.preventDefault();handleMove(e.touches[0].clientX,e.touches[0].clientY);}},{passive:false});
+window.addEventListener('touchend',handleUp);
+
+// ═══════════════════════════════════════════════════════
+//  Tooltip & Selection
+// ═══════════════════════════════════════════════════════
+function showTip(e,s){tooltipEl.textContent=`${s.name}  ${slotTime(s.startSlot)}–${slotTime(s.endSlot)}`;moveTip(e);tooltipEl.classList.add('show');}
+function moveTip(e){tooltipEl.style.left=(e.clientX+14)+'px';tooltipEl.style.top=(e.clientY-28)+'px';}
+function hideTip(){tooltipEl.classList.remove('show');}
+function selectSchedule(id){selectedId=selectedId===id?null:id;render();}
+
+// ═══════════════════════════════════════════════════════
+//  Schedule Modal
+// ═══════════════════════════════════════════════════════
+(function(){
+    for(let h=0;h<24;h++){selSH.appendChild(new Option(String(h).padStart(2,'0'),h));selEH.appendChild(new Option(String(h).padStart(2,'0'),h));}
+    for(let m=0;m<60;m+=10){selSM.appendChild(new Option(String(m).padStart(2,'0'),m));selEM.appendChild(new Option(String(m).padStart(2,'0'),m));}
+})();
+function setTimeSels(ss,es){selSH.value=Math.floor(ss/6);selSM.value=(ss%6)*10;selEH.value=Math.floor(es/6);selEM.value=(es%6)*10;updateTimeDisp();}
+function getTimeSlots(){return{startSlot:parseInt(selSH.value)*6+parseInt(selSM.value)/10,endSlot:parseInt(selEH.value)*6+parseInt(selEM.value)/10};}
+function updateTimeDisp(){const{startSlot,endSlot}=getTimeSlots();const sp=(endSlot-startSlot+SLOTS)%SLOTS;durationEl.textContent=sp>0?`소요: ${formatDuration(sp)}`:'시간을 설정하세요';const ov=sp>0&&checkOverlap(startSlot,endSlot,schedModalData?.editId);overlapEl.classList.toggle('hidden',!ov);schedSaveBtn.disabled=ov||sp===0;}
+[selSH,selSM,selEH,selEM].forEach(s=>s.addEventListener('change',updateTimeDisp));
+
+function rgbHex(rgb){if(rgb.startsWith('#'))return rgb.toUpperCase();const m=rgb.match(/(\d+)/g);if(!m)return'';return'#'+m.slice(0,3).map(x=>parseInt(x).toString(16).padStart(2,'0')).join('').toUpperCase();}
+function initColorPicker(){colorGridEl.innerHTML='';COLORS.forEach(c=>{const sw=document.createElement('div');sw.className='color-swatch'+(c===modalColor?' active':'');sw.style.background=c;sw.addEventListener('click',()=>{modalColor=c;colorGridEl.querySelectorAll('.color-swatch').forEach(el=>{el.classList.toggle('active',rgbHex(el.style.backgroundColor)===c.toUpperCase());});});colorGridEl.appendChild(sw);});}
+
+function openSchedModal(ss,es,editId){
+    const ex=editId!=null?schedules.find(s=>s.id===editId):null;
+    schedModalTitle.textContent=ex?'일정 수정':'일정 추가';
+    schedNameInput.value=ex?ex.name:'';
+    modalColor=ex?ex.color:COLORS[colorIdx%COLORS.length];
+    setTimeSels(ex?ex.startSlot:ss,ex?ex.endSlot:es);
+    schedModalData={editId}; initColorPicker();
+    schedOverlay.classList.add('open');
+    setTimeout(()=>schedNameInput.focus(),80);
+}
+function closeSchedModal(){schedOverlay.classList.remove('open');schedModalData=null;drag=null;overlapEl.classList.add('hidden');schedSaveBtn.disabled=false;render();}
+function saveSchedModal(){
+    const name=schedNameInput.value.trim();
+    if(!name){schedNameInput.style.borderColor='#ff6b6b';schedNameInput.focus();setTimeout(()=>schedNameInput.style.borderColor='',800);return;}
+    const{startSlot,endSlot}=getTimeSlots();const sp=(endSlot-startSlot+SLOTS)%SLOTS;
+    if(!sp)return;if(checkOverlap(startSlot,endSlot,schedModalData?.editId))return;
+    if(schedModalData.editId!=null){const s=schedules.find(s=>s.id===schedModalData.editId);if(s){s.name=name;s.color=modalColor;s.startSlot=startSlot;s.endSlot=endSlot;}}
+    else{schedules.push({id:nextId++,startSlot,endSlot,name,color:modalColor});colorIdx++;}
+    save();closeSchedModal();renderCalendar();
+}
+document.getElementById('schedCancel').addEventListener('click',closeSchedModal);
+schedSaveBtn.addEventListener('click',saveSchedModal);
+schedOverlay.addEventListener('click',e=>{if(e.target===schedOverlay)closeSchedModal();});
+
+function editSchedule(id){const s=schedules.find(s=>s.id===id);if(s)openSchedModal(s.startSlot,s.endSlot,id);}
+function deleteSchedule(id){const idx=schedules.findIndex(s=>s.id===id);if(idx>=0)schedules.splice(idx,1);if(!schedules.length)delete allData[currentDate];if(selectedId===id)selectedId=null;save();render();renderCalendar();}
+
+// ═══════════════════════════════════════════════════════
+//  Todo Modal
+// ═══════════════════════════════════════════════════════
+priSelector.addEventListener('click', e => {
+    const btn = e.target.closest('.pri-btn');
+    if (!btn) return;
+    todoPriority = btn.dataset.pri;
+    priSelector.querySelectorAll('.pri-btn').forEach(b => b.classList.toggle('active', b.dataset.pri === todoPriority));
+});
+document.getElementById('clearDueDate').addEventListener('click', () => { todoDueDateInput.value = ''; });
+document.getElementById('addTodoBtn').addEventListener('click', () => openTodoModal(null));
+
+function openTodoModal(editId) {
+    const ex = editId != null ? todos.find(t => t.id === editId) : null;
+    todoModalTitleEl.textContent = ex ? '할 일 수정' : '할 일 추가';
+    todoTextInput.value = ex ? ex.text : '';
+    todoDueDateInput.value = ex?.dueDate || '';
+    todoPriority = ex ? ex.priority : 'medium';
+    priSelector.querySelectorAll('.pri-btn').forEach(b => b.classList.toggle('active', b.dataset.pri === todoPriority));
+    todoModalData = { editId };
+    todoOverlay.classList.add('open');
+    setTimeout(() => todoTextInput.focus(), 80);
+}
+function closeTodoModal() { todoOverlay.classList.remove('open'); todoModalData = null; }
+function saveTodoModal() {
+    const text = todoTextInput.value.trim();
+    if (!text) { todoTextInput.style.borderColor='#ff6b6b'; todoTextInput.focus(); setTimeout(()=>todoTextInput.style.borderColor='',800); return; }
+    const dueDate = todoDueDateInput.value || null;
+
+    if (todoModalData.editId != null) {
+        const t = todos.find(t => t.id === todoModalData.editId);
+        if (t) { t.text = text; t.dueDate = dueDate; t.priority = todoPriority; }
+    } else {
+        todos.push({ id: nextTodoId++, text, dueDate, priority: todoPriority, done: false });
+        // request notification permission on first todo with due date
+        if (dueDate && 'Notification' in window && Notification.permission === 'default') {
+            Notification.requestPermission();
+        }
+    }
+    save(); closeTodoModal(); render(); renderCalendar(); checkNotifications();
+}
+
+document.getElementById('todoCancel').addEventListener('click', closeTodoModal);
+todoSaveBtn.addEventListener('click', saveTodoModal);
+todoOverlay.addEventListener('click', e => { if (e.target === todoOverlay) closeTodoModal(); });
+
+// keyboard for both modals
+document.addEventListener('keydown', e => {
+    if (schedOverlay.classList.contains('open')) {
+        if (e.key==='Escape') closeSchedModal();
+        if (e.key==='Enter' && !schedSaveBtn.disabled) saveSchedModal();
+    }
+    if (todoOverlay.classList.contains('open')) {
+        if (e.key==='Escape') closeTodoModal();
+        if (e.key==='Enter') saveTodoModal();
+    }
+});
+
+// ═══════════════════════════════════════════════════════
+//  Todo Actions
+// ═══════════════════════════════════════════════════════
+function completeTodo(id) {
+    const el = todoListEl.querySelector(`.todo-item[data-id="${id}"]`);
+    if (el) {
+        const chk = el.querySelector('.todo-check');
+        chk.classList.add('checked');
+        el.classList.add('completing');
+        setTimeout(() => {
+            const t = todos.find(t => t.id === id);
+            if (t) t.done = true;
+            save(); render(); renderCalendar(); checkNotifications();
+        }, 450);
+    }
+}
+function editTodo(id) { openTodoModal(id); }
+function deleteTodo(id) {
+    const idx = todos.findIndex(t => t.id === id);
+    if (idx >= 0) todos.splice(idx, 1);
+    if (!todos.length) delete allTodos[currentDate];
+    save(); render(); renderCalendar(); checkNotifications();
+}
+
+// ═══════════════════════════════════════════════════════
+//  Notifications
+// ═══════════════════════════════════════════════════════
+function checkNotifications() {
+    const today = dateStr(new Date());
+    const tmrw = dateStr(new Date(Date.now() + 864e5));
+    const items = [];
+
+    for (const [date, todoArr] of Object.entries(allTodos)) {
+        for (const t of todoArr) {
+            if (t.done || !t.dueDate) continue;
+            const key = `${date}-${t.id}`;
+            if (dismissedNotifs.has(key)) continue;
+            if (t.dueDate < today) items.push({ type: 'overdue', todo: t, date, key });
+            else if (t.dueDate === today) items.push({ type: 'due-today', todo: t, date, key });
+            else if (t.dueDate === tmrw) items.push({ type: 'due-tomorrow', todo: t, date, key });
+        }
+    }
+
+    // sort: overdue first, then today, then tomorrow
+    const order = { overdue: 0, 'due-today': 1, 'due-tomorrow': 2 };
+    items.sort((a, b) => order[a.type] - order[b.type]);
+
+    renderNotifBar(items.slice(0, 5));
+
+    // Browser notification (once per session load)
+    if (!window._notifSent && items.length > 0 && 'Notification' in window && Notification.permission === 'granted') {
+        const overdueCount = items.filter(i => i.type === 'overdue').length;
+        const todayCount = items.filter(i => i.type === 'due-today').length;
+        let body = '';
+        if (overdueCount) body += `기한 초과 ${overdueCount}개`;
+        if (todayCount) body += `${body ? ', ' : ''}오늘 마감 ${todayCount}개`;
+        if (body) {
+            try { new Notification('24시간 시간표', { body, icon: '📋' }); } catch(e) {}
+        }
+        window._notifSent = true;
+    }
+}
+
+function renderNotifBar(items) {
+    notifBar.innerHTML = '';
+    if (!items.length) return;
+
+    const icons = { overdue: '⚠️', 'due-today': '📌', 'due-tomorrow': '🔔' };
+    const labels = { overdue: '기한 초과', 'due-today': '오늘 마감', 'due-tomorrow': '내일 마감' };
+
+    items.forEach(it => {
+        const div = document.createElement('div');
+        div.className = `notif-item ${it.type}`;
+        div.innerHTML = `<span class="notif-icon">${icons[it.type]}</span><span class="notif-text">${labels[it.type]}: ${esc(it.todo.text)}</span><button class="notif-close">✕</button>`;
+        div.addEventListener('click', e => {
+            if (e.target.classList.contains('notif-close')) { dismissedNotifs.add(it.key); checkNotifications(); return; }
+            switchDate(it.date);
+        });
+        notifBar.appendChild(div);
+    });
+}
+
+// ═══════════════════════════════════════════════════════
+//  Persistence
+// ═══════════════════════════════════════════════════════
+function save() {
+    for (const k of Object.keys(allData)) { if (!allData[k]?.length) delete allData[k]; }
+    for (const k of Object.keys(allTodos)) { if (!allTodos[k]?.length) delete allTodos[k]; }
+    localStorage.setItem('24h-sched', JSON.stringify({ allData, allTodos, nextId, nextTodoId, colorIdx }));
+}
+function load() {
+    try {
+        const raw = localStorage.getItem('24h-sched');
+        if (!raw) return;
+        const d = JSON.parse(raw);
+        if (d.allData) allData = d.allData;
+        else if (d.schedules?.length) allData[dateStr(new Date())] = d.schedules;
+        allTodos = d.allTodos || {};
+        nextId = d.nextId || 1;
+        nextTodoId = d.nextTodoId || 1;
+        colorIdx = d.colorIdx || 0;
+    } catch(e) {}
+}
+
+// ═══════════════════════════════════════════════════════
+//  Init
+// ═══════════════════════════════════════════════════════
+load();
+const _today = new Date();
+currentDate = dateStr(_today);
+viewYear = _today.getFullYear(); viewMonth = _today.getMonth();
+if (!allData[currentDate]) allData[currentDate] = [];
+if (!allTodos[currentDate]) allTodos[currentDate] = [];
+schedules = allData[currentDate];
+todos = allTodos[currentDate];
+
+initSVG(); renderCalendar(); render(); checkNotifications();
+setInterval(() => { updateCenter(); updateTimeLine(); }, 10000);
+setInterval(checkNotifications, 300000); // re-check every 5 min
+
+// ═══════════════════════════════════════════════════════
+//  PWA Service Worker Registration
+// ═══════════════════════════════════════════════════════
+if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
