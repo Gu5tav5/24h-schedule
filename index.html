@@ -27,6 +27,48 @@
         header h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -0.5px; }
         header p { color: var(--text-light); font-size: 0.82rem; margin-top: 2px; }
 
+        /* ── Auth Bar ── */
+        .auth-bar {
+            display: flex; justify-content: flex-end; align-items: center;
+            gap: 8px; padding: 6px 0; min-height: 38px;
+        }
+        .login-btn {
+            display: flex; align-items: center; gap: 8px;
+            padding: 7px 16px; border: 1px solid var(--border);
+            border-radius: 10px; background: #fff; cursor: pointer;
+            font-size: 0.8rem; font-family: inherit; font-weight: 600;
+            transition: all 0.15s; color: var(--text);
+            box-shadow: 0 1px 4px rgba(0,0,0,0.06);
+        }
+        .login-btn:hover { background: #f8f8f8; border-color: #ccc; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        .login-btn svg { width: 18px; height: 18px; }
+        .user-info {
+            display: flex; align-items: center; gap: 8px; font-size: 0.78rem;
+        }
+        .user-avatar {
+            width: 30px; height: 30px; border-radius: 50%;
+            object-fit: cover; border: 2px solid #e8e8e8;
+        }
+        .user-name { font-weight: 600; max-width: 100px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sync-badge {
+            font-size: 0.68rem; padding: 2px 8px; border-radius: 10px;
+            display: inline-flex; align-items: center; gap: 3px;
+            transition: all 0.3s;
+        }
+        .sync-badge.syncing { background: #fff3cd; color: #856404; }
+        .sync-badge.synced { background: #d4edda; color: #155724; }
+        .sync-badge.error { background: #f8d7da; color: #721c24; }
+        .logout-btn {
+            border: none; background: none; cursor: pointer;
+            font-size: 0.72rem; color: var(--text-light); padding: 4px 8px;
+            border-radius: 6px; transition: all 0.15s;
+        }
+        .logout-btn:hover { background: #ffe0e0; color: var(--danger); }
+        .cloud-hint {
+            font-size: 0.7rem; color: var(--text-light);
+            display: flex; align-items: center; gap: 4px;
+        }
+
         /* ── Notification Bar ── */
         .notif-bar { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; }
         .notif-bar:empty { display: none; }
@@ -283,15 +325,31 @@
         }
         .tooltip.show { opacity: 1; }
 
+        /* ── Loading overlay ── */
+        .loading-overlay {
+            position: fixed; inset: 0; background: rgba(255,255,255,0.85);
+            display: flex; align-items: center; justify-content: center;
+            z-index: 2000; transition: opacity 0.3s;
+        }
+        .loading-overlay.hidden { opacity: 0; pointer-events: none; }
+        .loading-spinner {
+            width: 36px; height: 36px; border: 3px solid #e0e0e0;
+            border-top-color: var(--primary); border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
         @media (max-width: 800px) {
             main { flex-direction: column; align-items: center; }
             .panel { max-width: 480px; width: 100%; max-height: none; }
             .clock-wrap { max-width: 400px; }
+            .user-name { max-width: 70px; }
         }
     </style>
 </head>
 <body>
 <div class="app">
+    <div class="auth-bar" id="authBar"></div>
     <header>
         <h1>24시간 시간표</h1>
         <p>일정과 할 일을 한눈에 관리하세요</p>
@@ -389,8 +447,42 @@
     </div>
 </div>
 <div class="tooltip" id="tooltip"></div>
+<div class="loading-overlay hidden" id="loadingOverlay"><div class="loading-spinner"></div></div>
+
+<!-- Firebase SDK -->
+<script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore-compat.js"></script>
 
 <script>
+// ╔═══════════════════════════════════════════════════════════╗
+// ║  🔥 Firebase 설정                                        ║
+// ║  아래 값을 본인의 Firebase 프로젝트 설정으로 변경하세요   ║
+// ║  설정하지 않으면 로컬 저장 모드로 동작합니다              ║
+// ╚═══════════════════════════════════════════════════════════╝
+const firebaseConfig = {
+    apiKey: "AIzaSyD33v6K7bDeDbWjZrm2NlinjTySfj7lOm4",
+    authDomain: "circular-24h.firebaseapp.com",
+    projectId: "circular-24h",
+    storageBucket: "circular-24h.firebasestorage.app",
+    messagingSenderId: "535845049469",
+    appId: "1:535845049469:web:8e15159101ea0337fa8d14"
+};
+
+// ═══════════════════════════════════════════════════════
+//  Firebase Init
+// ═══════════════════════════════════════════════════════
+const FIREBASE_OK = firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith('YOUR_');
+let auth = null, db = null, currentUser = null;
+
+if (FIREBASE_OK) {
+    firebase.initializeApp(firebaseConfig);
+    auth = firebase.auth();
+    db = firebase.firestore();
+    // Enable offline persistence
+    db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+}
+
 // ═══════════════════════════════════════════════════════
 //  Constants
 // ═══════════════════════════════════════════════════════
@@ -417,6 +509,7 @@ let viewYear, viewMonth;
 let drag = null, selectedId = null, schedModalData = null, modalColor = COLORS[0];
 let todoModalData = null, todoPriority = 'high';
 const dismissedNotifs = new Set();
+let appInitialized = false;
 
 // ═══════════════════════════════════════════════════════
 //  DOM
@@ -432,6 +525,8 @@ const tooltipEl = document.getElementById('tooltip');
 const calTitle = document.getElementById('calTitle');
 const calGrid = document.getElementById('calGrid');
 const notifBar = document.getElementById('notifBar');
+const authBarEl = document.getElementById('authBar');
+const loadingEl = document.getElementById('loadingOverlay');
 // sched modal
 const schedOverlay = document.getElementById('schedOverlay');
 const schedNameInput = document.getElementById('schedNameInput');
@@ -449,6 +544,66 @@ const todoModalTitleEl = document.getElementById('todoModalTitle');
 const todoDueDateInput = document.getElementById('todoDueDate');
 const priSelector = document.getElementById('priSelector');
 const todoSaveBtn = document.getElementById('todoSave');
+
+// ═══════════════════════════════════════════════════════
+//  Auth UI
+// ═══════════════════════════════════════════════════════
+const GOOGLE_ICON = `<svg viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>`;
+
+function updateAuthUI() {
+    if (!FIREBASE_OK) {
+        authBarEl.innerHTML = `<span class="cloud-hint">☁️ Firebase를 설정하면 클라우드 동기화가 가능합니다</span>`;
+        return;
+    }
+    if (currentUser) {
+        const photo = currentUser.photoURL || '';
+        const name = currentUser.displayName || currentUser.email || '사용자';
+        authBarEl.innerHTML = `
+            <div class="user-info">
+                ${photo ? `<img class="user-avatar" src="${photo}" alt="" referrerpolicy="no-referrer">` : ''}
+                <span class="user-name">${esc(name)}</span>
+                <span class="sync-badge synced" id="syncBadge">✓ 동기화됨</span>
+            </div>
+            <button class="logout-btn" id="logoutBtn">로그아웃</button>`;
+        document.getElementById('logoutBtn').addEventListener('click', doLogout);
+    } else {
+        authBarEl.innerHTML = `
+            <span class="cloud-hint">로그인하면 모든 기기에서 동기화됩니다</span>
+            <button class="login-btn" id="loginBtn">${GOOGLE_ICON} Google 로그인</button>`;
+        document.getElementById('loginBtn').addEventListener('click', doLogin);
+    }
+}
+
+function showSyncStatus(status) {
+    const badge = document.getElementById('syncBadge');
+    if (!badge) return;
+    badge.className = 'sync-badge';
+    if (status === 'syncing') { badge.classList.add('syncing'); badge.textContent = '⟳ 저장 중...'; }
+    else if (status === 'synced') { badge.classList.add('synced'); badge.textContent = '✓ 동기화됨'; }
+    else if (status === 'error') { badge.classList.add('error'); badge.textContent = '⚠ 오류'; }
+}
+
+async function doLogin() {
+    if (!auth) return;
+    const provider = new firebase.auth.GoogleAuthProvider();
+    try {
+        loadingEl.classList.remove('hidden');
+        await auth.signInWithPopup(provider);
+    } catch (e) {
+        console.error('Login failed:', e);
+        loadingEl.classList.add('hidden');
+    }
+}
+
+async function doLogout() {
+    if (!auth) return;
+    await auth.signOut();
+    // Reset to empty state
+    allData = {}; allTodos = {};
+    nextId = 1; nextTodoId = 1; colorIdx = 0;
+    refreshDateRefs();
+    renderCalendar(); render(); checkNotifications();
+}
 
 // ═══════════════════════════════════════════════════════
 //  Utility
@@ -473,6 +628,13 @@ function scheduleAt(slot) { return schedules.find(s=>inSchedule(slot,s))||null; 
 function slotOccExcept(slot,exId) { return schedules.some(s=>s.id!==exId&&inSchedule(slot,s)); }
 function maxFwdSpan(st) { for(let i=1;i<SLOTS;i++){ if(scheduleAt((st+i)%SLOTS))return i; } return SLOTS; }
 function checkOverlap(ss,es,exId) { const sp=(es-ss+SLOTS)%SLOTS; if(!sp)return true; for(let i=0;i<sp;i++){if(slotOccExcept((ss+i)%SLOTS,exId))return true;} return false; }
+
+function refreshDateRefs() {
+    if (!allData[currentDate]) allData[currentDate] = [];
+    if (!allTodos[currentDate]) allTodos[currentDate] = [];
+    schedules = allData[currentDate];
+    todos = allTodos[currentDate];
+}
 
 function dueDateInfo(dueDate) {
     if (!dueDate) return null;
@@ -770,7 +932,6 @@ function saveTodoModal() {
         if (t) { t.text = text; t.dueDate = dueDate; t.priority = todoPriority; }
     } else {
         todos.push({ id: nextTodoId++, text, dueDate, priority: todoPriority, done: false });
-        // request notification permission on first todo with due date
         if (dueDate && 'Notification' in window && Notification.permission === 'default') {
             Notification.requestPermission();
         }
@@ -837,13 +998,10 @@ function checkNotifications() {
         }
     }
 
-    // sort: overdue first, then today, then tomorrow
     const order = { overdue: 0, 'due-today': 1, 'due-tomorrow': 2 };
     items.sort((a, b) => order[a.type] - order[b.type]);
-
     renderNotifBar(items.slice(0, 5));
 
-    // Browser notification (once per session load)
     if (!window._notifSent && items.length > 0 && 'Notification' in window && Notification.permission === 'granted') {
         const overdueCount = items.filter(i => i.type === 'overdue').length;
         const todayCount = items.filter(i => i.type === 'due-today').length;
@@ -877,14 +1035,71 @@ function renderNotifBar(items) {
 }
 
 // ═══════════════════════════════════════════════════════
-//  Persistence
+//  Persistence (Local + Cloud)
 // ═══════════════════════════════════════════════════════
+let cloudSaveTimer = null;
+
 function save() {
+    // Clean empty dates
     for (const k of Object.keys(allData)) { if (!allData[k]?.length) delete allData[k]; }
     for (const k of Object.keys(allTodos)) { if (!allTodos[k]?.length) delete allTodos[k]; }
+
+    // Always save to localStorage as cache
     localStorage.setItem('24h-sched', JSON.stringify({ allData, allTodos, nextId, nextTodoId, colorIdx }));
+
+    // Save to Firestore if logged in (debounced)
+    if (currentUser && db) {
+        showSyncStatus('syncing');
+        clearTimeout(cloudSaveTimer);
+        cloudSaveTimer = setTimeout(saveToCloud, 600);
+    }
 }
-function load() {
+
+async function saveToCloud() {
+    if (!currentUser || !db) return;
+    try {
+        await db.collection('users').doc(currentUser.uid).set({
+            allData,
+            allTodos,
+            nextId,
+            nextTodoId,
+            colorIdx,
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        showSyncStatus('synced');
+    } catch (e) {
+        console.error('Cloud save failed:', e);
+        showSyncStatus('error');
+    }
+}
+
+async function loadFromCloud() {
+    if (!currentUser || !db) return;
+    try {
+        const doc = await db.collection('users').doc(currentUser.uid).get();
+        if (doc.exists) {
+            const d = doc.data();
+            allData = d.allData || {};
+            allTodos = d.allTodos || {};
+            nextId = d.nextId || 1;
+            nextTodoId = d.nextTodoId || 1;
+            colorIdx = d.colorIdx || 0;
+            // Update localStorage cache
+            localStorage.setItem('24h-sched', JSON.stringify({ allData, allTodos, nextId, nextTodoId, colorIdx }));
+        } else {
+            // First-time user: check if there's local data to upload
+            loadFromLocal();
+            if (Object.keys(allData).length > 0 || Object.keys(allTodos).length > 0) {
+                await saveToCloud(); // Upload existing local data
+            }
+        }
+    } catch (e) {
+        console.error('Cloud load failed:', e);
+        loadFromLocal(); // Fallback to local
+    }
+}
+
+function loadFromLocal() {
     try {
         const raw = localStorage.getItem('24h-sched');
         if (!raw) return;
@@ -901,18 +1116,42 @@ function load() {
 // ═══════════════════════════════════════════════════════
 //  Init
 // ═══════════════════════════════════════════════════════
-load();
 const _today = new Date();
 currentDate = dateStr(_today);
 viewYear = _today.getFullYear(); viewMonth = _today.getMonth();
-if (!allData[currentDate]) allData[currentDate] = [];
-if (!allTodos[currentDate]) allTodos[currentDate] = [];
-schedules = allData[currentDate];
-todos = allTodos[currentDate];
 
-initSVG(); renderCalendar(); render(); checkNotifications();
-setInterval(() => { updateCenter(); updateTimeLine(); }, 10000);
-setInterval(checkNotifications, 300000); // re-check every 5 min
+initSVG();
+
+function initApp() {
+    refreshDateRefs();
+    renderCalendar(); render(); checkNotifications();
+    if (!appInitialized) {
+        setInterval(() => { updateCenter(); updateTimeLine(); }, 10000);
+        setInterval(checkNotifications, 300000);
+        appInitialized = true;
+    }
+    loadingEl.classList.add('hidden');
+}
+
+if (FIREBASE_OK) {
+    // Firebase auth drives initialization
+    loadingEl.classList.remove('hidden');
+    auth.onAuthStateChanged(async (user) => {
+        currentUser = user;
+        updateAuthUI();
+        if (user) {
+            await loadFromCloud();
+        } else {
+            loadFromLocal();
+        }
+        initApp();
+    });
+} else {
+    // No Firebase: local-only mode
+    updateAuthUI();
+    loadFromLocal();
+    initApp();
+}
 
 // ═══════════════════════════════════════════════════════
 //  PWA Service Worker Registration
