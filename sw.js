@@ -1,5 +1,22 @@
-const CACHE_NAME = 'schedule-v2';
+const CACHE_NAME = 'schedule-v3';
 const ASSETS = ['./', './index.html', './manifest.json'];
+
+// URLs that should NEVER be cached (Firebase, auth, etc.)
+const NO_CACHE_PATTERNS = [
+    'googleapis.com',
+    'firebaseapp.com',
+    'firebasestorage.app',
+    'gstatic.com/firebasejs',
+    'accounts.google.com',
+    '__/auth/',
+    'identitytoolkit',
+    'securetoken',
+    'firestore.googleapis.com',
+];
+
+function shouldSkipCache(url) {
+    return NO_CACHE_PATTERNS.some(p => url.includes(p));
+}
 
 // ── Icon generation via OffscreenCanvas ──
 async function generateIcon(size) {
@@ -71,7 +88,7 @@ self.addEventListener('install', e => {
     );
 });
 
-// ── Activate ──
+// ── Activate: clean old caches ──
 self.addEventListener('activate', e => {
     e.waitUntil(
         caches.keys()
@@ -82,10 +99,18 @@ self.addEventListener('activate', e => {
 
 // ── Fetch ──
 self.addEventListener('fetch', e => {
-    const url = new URL(e.request.url);
+    const url = e.request.url;
+
+    // Never cache Firebase / Google auth requests
+    if (shouldSkipCache(url)) {
+        e.respondWith(fetch(e.request));
+        return;
+    }
+
+    const urlObj = new URL(url);
 
     // Intercept icon requests → generate on the fly and cache
-    const iconMatch = url.pathname.match(/icon-(\d+)\.png$/);
+    const iconMatch = urlObj.pathname.match(/icon-(\d+)\.png$/);
     if (iconMatch) {
         const size = parseInt(iconMatch[1]);
         e.respondWith(
@@ -100,17 +125,14 @@ self.addEventListener('fetch', e => {
         return;
     }
 
-    // Normal assets: cache-first
+    // App assets: network-first (try network, fallback to cache)
     e.respondWith(
-        caches.match(e.request).then(cached => {
-            if (cached) return cached;
-            return fetch(e.request).then(resp => {
-                if (resp.ok && e.request.method === 'GET') {
-                    const clone = resp.clone();
-                    caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone));
-                }
-                return resp;
-            });
-        }).catch(() => caches.match('./index.html'))
+        fetch(e.request).then(resp => {
+            if (resp.ok && e.request.method === 'GET') {
+                const clone = resp.clone();
+                caches.open(CACHE_NAME).then(cache => cache.put(e.request, clone));
+            }
+            return resp;
+        }).catch(() => caches.match(e.request).then(cached => cached || caches.match('./index.html')))
     );
 });
